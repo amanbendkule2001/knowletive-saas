@@ -2,13 +2,29 @@
 
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
+import type { TenantContext } from "@/lib/auth";
+import { hasFeature } from "@/lib/entitlements";
 import { authorizeTenantWrite } from "@/lib/rbac";
 import { writeAudit } from "@/lib/audit";
 import { validateBranchParentHierarchy } from "@/lib/branch";
 import { reconcileHistoricalRecord } from "@/lib/branch-reconciliation";
 import type { FormState } from "@/lib/validation";
-import type { BranchAssignmentScopeMode, BranchType } from "@prisma/client";
-import { Prisma } from "@prisma/client";
+import type { BranchAssignmentScopeMode, BranchType, Plan } from "@prisma/client";
+
+async function checkMultiCampusEntitlement(ctx: TenantContext): Promise<string | null> {
+  let plan: Plan | null | undefined = ctx.tenant.subscription?.plan;
+  if (ctx.tenant.subscription === undefined) {
+    const sub = await db.tenantSubscription.findUnique({
+      where: { tenantId: ctx.tenant.id },
+      include: { plan: true },
+    });
+    plan = sub?.plan ?? null;
+  }
+  if (!hasFeature(plan, "multi_campus")) {
+    return "Multi-campus management is not included in your current plan. Upgrade in Billing to manage branches.";
+  }
+  return null;
+}
 
 /**
  * Creates a new branch (MAIN or SUB_BRANCH) within the active tenant under serialization lock.
@@ -17,6 +33,9 @@ export async function createBranchAction(_prev: FormState, formData: FormData): 
   const auth = await authorizeTenantWrite("tenant.settings.manage", "create");
   if (!auth.ok) return { error: auth.error };
   const ctx = auth.ctx;
+
+  const featureError = await checkMultiCampusEntitlement(ctx);
+  if (featureError) return { error: featureError };
 
   const name = String(formData.get("name") ?? "").trim();
   const code = String(formData.get("code") ?? "").trim().toUpperCase();
@@ -113,6 +132,9 @@ export async function updateBranchHierarchyAction(_prev: FormState, formData: Fo
   const auth = await authorizeTenantWrite("tenant.settings.manage", "update");
   if (!auth.ok) return { error: auth.error };
   const ctx = auth.ctx;
+
+  const featureError = await checkMultiCampusEntitlement(ctx);
+  if (featureError) return { error: featureError };
 
   const branchId = String(formData.get("branchId") ?? "").trim();
   const name = String(formData.get("name") ?? "").trim();
@@ -217,6 +239,9 @@ export async function archiveBranchAction(_prev: FormState, formData: FormData):
   if (!auth.ok) return { error: auth.error };
   const ctx = auth.ctx;
 
+  const featureError = await checkMultiCampusEntitlement(ctx);
+  if (featureError) return { error: featureError };
+
   const branchId = String(formData.get("branchId") ?? "").trim();
   if (!branchId) return { error: "Branch ID is required." };
 
@@ -265,6 +290,9 @@ export async function activateBranchAction(_prev: FormState, formData: FormData)
   const auth = await authorizeTenantWrite("tenant.settings.manage", "update");
   if (!auth.ok) return { error: auth.error };
   const ctx = auth.ctx;
+
+  const featureError = await checkMultiCampusEntitlement(ctx);
+  if (featureError) return { error: featureError };
 
   const branchId = String(formData.get("branchId") ?? "").trim();
   if (!branchId) return { error: "Branch ID is required." };
@@ -318,6 +346,9 @@ export async function assignMembershipBranchAction(_prev: FormState, formData: F
   const auth = await authorizeTenantWrite("tenant.settings.manage", "update");
   if (!auth.ok) return { error: auth.error };
   const ctx = auth.ctx;
+
+  const featureError = await checkMultiCampusEntitlement(ctx);
+  if (featureError) return { error: featureError };
 
   const membershipId = String(formData.get("membershipId") ?? "").trim();
   const branchId = String(formData.get("branchId") ?? "").trim();
@@ -407,6 +438,8 @@ export async function assignMembershipBranchAction(_prev: FormState, formData: F
   });
 
   revalidatePath("/app/staff");
+  revalidatePath(`/app/staff/${membershipId}`);
+  revalidatePath("/app/branches");
   return { success: `Assigned to '${targetBranch.name}' with scope '${scopeMode}'.` };
 }
 
@@ -418,6 +451,9 @@ export async function removeMembershipBranchAction(_prev: FormState, formData: F
   const auth = await authorizeTenantWrite("tenant.settings.manage", "delete");
   if (!auth.ok) return { error: auth.error };
   const ctx = auth.ctx;
+
+  const featureError = await checkMultiCampusEntitlement(ctx);
+  if (featureError) return { error: featureError };
 
   const membershipId = String(formData.get("membershipId") ?? "").trim();
   const branchId = String(formData.get("branchId") ?? "").trim();
@@ -464,6 +500,8 @@ export async function removeMembershipBranchAction(_prev: FormState, formData: F
   });
 
   revalidatePath("/app/staff");
+  revalidatePath(`/app/staff/${membershipId}`);
+  revalidatePath("/app/branches");
   return { success: "Branch assignment revoked." };
 }
 

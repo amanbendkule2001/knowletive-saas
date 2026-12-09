@@ -484,22 +484,22 @@ export async function convertLeadAction(_prev: FormState, formData: FormData): P
 
   const rawSubjects = formData.getAll("subjectIds");
   const parsed = convertSchema.safeParse({
-    leadId: formData.get("leadId"),
-    admissionNo: formData.get("admissionNo"),
-    firstName: formData.get("firstName"),
-    lastName: formData.get("lastName"),
-    dob: formData.get("dob"),
-    gender: formData.get("gender"),
-    bloodGroup: formData.get("bloodGroup"),
-    address: formData.get("address"),
-    classId: formData.get("classId"),
-    sectionId: formData.get("sectionId"),
-    batchId: formData.get("batchId"),
-    teacherId: formData.get("teacherId"),
+    leadId: formData.get("leadId") ?? undefined,
+    admissionNo: formData.get("admissionNo") ?? undefined,
+    firstName: formData.get("firstName") ?? undefined,
+    lastName: formData.get("lastName") ?? undefined,
+    dob: formData.get("dob") ?? undefined,
+    gender: formData.get("gender") ?? undefined,
+    bloodGroup: formData.get("bloodGroup") ?? undefined,
+    address: formData.get("address") ?? undefined,
+    classId: formData.get("classId") ?? undefined,
+    sectionId: formData.get("sectionId") ?? undefined,
+    batchId: formData.get("batchId") ?? undefined,
+    teacherId: formData.get("teacherId") ?? undefined,
     subjectIds: rawSubjects.length > 0 ? rawSubjects.map(String).filter(Boolean) : (formData.get("subjectIds") || undefined),
     feeAmount: formData.get("feeAmount") || 0,
     discountAmount: formData.get("discountAmount") || 0,
-    feeDueDate: formData.get("feeDueDate"),
+    feeDueDate: formData.get("feeDueDate") ?? undefined,
   });
   if (!parsed.success) return fieldErrors(parsed.error);
 
@@ -714,22 +714,16 @@ export async function convertLeadAction(_prev: FormState, formData: FormData): P
         baseFee > 0 ? `Fee: ₹${netFee.toLocaleString("en-IN")}${discount > 0 ? ` (after ₹${discount.toLocaleString("en-IN")} discount)` : ""}` : null,
       ].filter(Boolean).join(" · ");
 
-      let actorMembership = await tx.membership.findFirst({
-        where: { tenantId: ctx.tenant.id, userId: ctx.user.id },
+      const actorUser = await tx.user.findUnique({
+        where: { id: ctx.user.id },
         select: { id: true },
       });
-      if (!actorMembership) {
-        actorMembership = await tx.membership.findFirst({
-          where: { tenantId: ctx.tenant.id, status: "ACTIVE" },
-          select: { id: true },
-        });
-      }
-      if (actorMembership) {
+      if (actorUser) {
         await tx.leadActivity.create({
           data: {
             tenantId: ctx.tenant.id,
             leadId: lead.id,
-            actorId: actorMembership.id,
+            actorId: actorUser.id,
             action: "CONVERTED",
             notes: activityNotes,
           },
@@ -796,7 +790,9 @@ export async function exportLeadsCsvAction(filters?: {
     };
   }
 
-  const where = buildLeadsWhereClause(ctx.tenant.id, filters);
+  const branchScope = await resolveUserBranchScope(ctx);
+  const allowedBranchIds = branchScope.isBranchScoped ? branchScope.allowedBranchIds : undefined;
+  const where = buildLeadsWhereClause(ctx.tenant.id, filters, allowedBranchIds);
 
   const totalMatching = await db.lead.count({ where });
   if (totalMatching > MAX_LEADS_EXPORT_LIMIT) {

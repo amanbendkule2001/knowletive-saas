@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { db } from "@/lib/db";
 import { executeApprovedTool } from "@/lib/ai-gateway";
-import { resolveChatIntents } from "@/app/api/copilot/chat/route";
+import { resolveChatIntents } from "@/lib/ai-copilot-intents";
 import {
   getAttendanceSummary,
   getStudentAttendanceDetails,

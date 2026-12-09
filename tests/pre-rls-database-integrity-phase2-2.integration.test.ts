@@ -541,7 +541,10 @@ describe("Knowletive Phase 2.2 — Pre-RLS Database Integrity & Branch Authoriza
     it("4.1 Concurrent mutual reparenting (A -> B vs B -> A): exactly one succeeds, cycle is prevented", async () => {
       // Setup mock auth context for Owner A
       mockAuthContext.current = {
-        tenant: tenantA,
+        tenant: {
+          ...tenantA,
+          subscription: { status: "ACTIVE", plan: { features: ["multi_campus"] } },
+        },
         user: userOwnerA,
         membership: memberOwnerA,
         isOwnerView: true,
@@ -600,7 +603,10 @@ describe("Knowletive Phase 2.2 — Pre-RLS Database Integrity & Branch Authoriza
       await db.branch.update({ where: { id: branchA3.id }, data: { parentBranchId: branchA2.id } });
 
       mockAuthContext.current = {
-        tenant: tenantA,
+        tenant: {
+          ...tenantA,
+          subscription: { status: "ACTIVE", plan: { features: ["multi_campus"] } },
+        },
         user: userOwnerA,
         membership: memberOwnerA,
         isOwnerView: true,

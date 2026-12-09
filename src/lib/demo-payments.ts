@@ -481,123 +481,12 @@ export async function processDemoPaymentOutcome(input: ProcessDemoOutcomeInput) 
         },
       });
 
-      // If linked to a real backing installment or invoice, sync FeeInvoice, StudentFeeInstallment, and FeePayment
-      if (inst.sourceInstallmentId) {
-        try {
-          const realInst = await tx.studentFeeInstallment.findUnique({
-            where: { id: inst.sourceInstallmentId },
-            include: { feeInvoice: true },
-          });
-          if (realInst && realInst.feeInvoice) {
-            const newRealPaid = realInst.feeInvoice.paidAmount + alloc;
-            const isRealFull = newRealPaid >= realInst.feeInvoice.amount;
-            await tx.feeInvoice.update({
-              where: { id: realInst.feeInvoice.id },
-              data: {
-                paidAmount: newRealPaid,
-                status: isRealFull ? "PAID" : "PARTIAL",
-                paidAt: isRealFull ? new Date() : realInst.feeInvoice.paidAt,
-              },
-            });
-            await tx.studentFeeInstallment.update({
-              where: { id: realInst.id },
-              data: {
-                status: isRealFull ? "PAID" : "PARTIALLY_PAID",
-              },
-            });
-            await tx.feePayment.create({
-              data: {
-                tenantId: session.tenantId,
-                feeInvoiceId: realInst.feeInvoice.id,
-                amount: alloc,
-                method: "ONLINE",
-                reference,
-                provider: "JODO",
-                providerRef: session.sessionToken,
-                branchId: session.branchId || realInst.branchId,
-              },
-            });
-          } else {
-            const directInvoice = await tx.feeInvoice.findUnique({
-              where: { id: inst.sourceInstallmentId },
-            });
-            if (directInvoice) {
-              const newDirectPaid = directInvoice.paidAmount + alloc;
-              const isDirectFull = newDirectPaid >= directInvoice.amount;
-              await tx.feeInvoice.update({
-                where: { id: directInvoice.id },
-                data: {
-                  paidAmount: newDirectPaid,
-                  status: isDirectFull ? "PAID" : "PARTIAL",
-                  paidAt: isDirectFull ? new Date() : directInvoice.paidAt,
-                },
-              });
-              await tx.feePayment.create({
-                data: {
-                  tenantId: session.tenantId,
-                  feeInvoiceId: directInvoice.id,
-                  amount: alloc,
-                  method: "ONLINE",
-                  reference,
-                  provider: "JODO",
-                  providerRef: session.sessionToken,
-                  branchId: session.branchId || directInvoice.branchId,
-                },
-              });
-            }
-          }
-        } catch (syncErr) {
-          console.warn("[demo-payments] Non-fatal error syncing source installment:", syncErr);
-        }
-      }
-
       updatedInstallments.push(updated);
       remainingToAllocate -= alloc;
     }
 
-    // Record simulated settlement into BranchLedgerEntry if branchId is available
-    let effectiveBranchId = session.branchId || session.student?.branchId || null;
-    if (!effectiveBranchId) {
-      const defaultBranch = await tx.branch.findFirst({
-        where: { tenantId: session.tenantId, isActive: true },
-        orderBy: [{ branchType: "asc" }, { createdAt: "asc" }],
-      });
-      effectiveBranchId = defaultBranch?.id || null;
-    }
-    if (effectiveBranchId) {
-      try {
-        const lastEntry = await tx.branchLedgerEntry.findFirst({
-          where: { tenantId: session.tenantId, branchId: effectiveBranchId },
-          orderBy: { postedAt: "desc" },
-          select: { balanceAfter: true },
-        });
-        const prevBalance = lastEntry?.balanceAfter ?? 0;
-        const newBalance = prevBalance + session.amount;
-
-        await tx.branchLedgerEntry.create({
-          data: {
-            tenantId: session.tenantId,
-            branchId: effectiveBranchId,
-            entryType: "CREDIT_SETTLEMENT",
-            channel: "ONLINE_JODO",
-            amount: session.amount,
-            balanceAfter: newBalance,
-            currency: "INR",
-            referenceType: "DEMO_PAYMENT",
-            referenceId: session.id,
-            utrReference: reference,
-            description: `Simulated Jodo fee settlement: ₹${(session.amount / 100).toLocaleString("en-IN")}`,
-            metadata: {
-              simulated: true,
-              sessionToken,
-              reference,
-            },
-          },
-        });
-      } catch (ledgerErr) {
-        console.warn("[demo-payments] Non-fatal error recording simulated ledger entry:", ledgerErr);
-      }
-    }
+    // Demo checkout stays strictly isolated from real FeeInvoice, StudentFeeInstallment,
+    // FeePayment, PaymentReceipt, and BranchLedgerEntry tables.
 
     // Update session to SUCCESS
     const updatedSession = await tx.demoPaymentSession.update({

@@ -55,6 +55,15 @@ vi.mock("@/lib/db", () => ({
       findUnique: vi.fn().mockResolvedValue(null),
       upsert: vi.fn(),
     },
+    membership: {
+      findFirst: vi.fn().mockResolvedValue(null),
+    },
+    membershipBranch: {
+      findMany: vi.fn().mockResolvedValue([]),
+    },
+    branch: {
+      findMany: vi.fn().mockResolvedValue([]),
+    },
   },
 }));
 

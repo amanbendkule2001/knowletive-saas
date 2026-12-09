@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { db } from "@/lib/db";
 import { requireTenantWrite } from "@/lib/rbac";
+import { resolveUserBranchScope } from "@/lib/branch";
 import { updateStudentAction } from "@/actions/students";
 import { ActionForm } from "@/components/ui/action-form";
 import { Card, CardHeader, PageHeader } from "@/components/ui/primitives";
@@ -13,6 +14,7 @@ export const metadata = { title: "Edit student" };
 export default async function EditStudentPage({ params }: { params: Promise<{ id: string }> }) {
   const ctx = await requireTenantWrite("tenant.students.write");
   const { id } = await params;
+  const branchScope = await resolveUserBranchScope(ctx);
 
   const [student, classes, branches] = await Promise.all([
     db.student.findFirst({ where: { id, tenantId: ctx.tenant.id } }),
@@ -22,12 +24,21 @@ export default async function EditStudentPage({ params }: { params: Promise<{ id
       orderBy: { order: "asc" },
     }),
     db.branch.findMany({
-      where: { tenantId: ctx.tenant.id, isActive: true },
+      where: {
+        tenantId: ctx.tenant.id,
+        isActive: true,
+        ...(branchScope.isBranchScoped ? { id: { in: branchScope.allowedBranchIds } } : {}),
+      },
       select: { id: true, name: true, code: true, branchType: true },
       orderBy: [{ branchType: "asc" }, { name: "asc" }],
     }),
   ]);
   if (!student) notFound();
+  if (branchScope.isBranchScoped) {
+    if (!student.branchId || !branchScope.allowedBranchIds.includes(student.branchId)) {
+      notFound();
+    }
+  }
 
   return (
     <div className="space-y-5">

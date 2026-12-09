@@ -93,6 +93,7 @@ describe("GAP-FIN-01: Financial Settlement Concurrency Regression Suite", () => 
       ctx: {
         tenant: testTenant,
         user: testUser,
+        membership: { isOwner: true, roleKey: "INSTITUTE_ADMIN", permissions: [] },
       },
     }));
   });

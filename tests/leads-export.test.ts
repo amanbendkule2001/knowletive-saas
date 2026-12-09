@@ -29,6 +29,15 @@ vi.mock("@/lib/db", () => ({
       findMany: vi.fn(),
       count: vi.fn(),
     },
+    membership: {
+      findFirst: vi.fn(),
+    },
+    membershipBranch: {
+      findMany: vi.fn(),
+    },
+    branch: {
+      findMany: vi.fn(),
+    },
   },
 }));
 
@@ -55,6 +64,13 @@ describe("Leads & Enquiries CSV Export Test Suite", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     (db.lead.count as any).mockResolvedValue(1);
+    vi.mocked(db.membership.findFirst).mockResolvedValue({
+      id: "mem_admin",
+      status: "ACTIVE",
+      branchId: null,
+    } as never);
+    vi.mocked(db.membershipBranch.findMany).mockResolvedValue([] as never);
+    vi.mocked(db.branch.findMany).mockResolvedValue([] as never);
   });
   const mockLead1: LeadExportRecord = {
     id: "lead_001",
@@ -289,7 +305,7 @@ describe("Leads & Enquiries CSV Export Test Suite", () => {
     const fakeCtx = {
       tenant: { id: "tenant_999", slug: "delhi-academy" },
       user: { id: "user_admin", name: "Admin User" },
-      membership: { roleKey: "admin" },
+      membership: { roleKey: "INSTITUTE_ADMIN", isOwner: true },
     } as any;
     vi.mocked(getTenantContext).mockResolvedValueOnce(fakeCtx);
     vi.mocked(isStaffMember).mockReturnValueOnce(true);
@@ -313,7 +329,7 @@ describe("Leads & Enquiries CSV Export Test Suite", () => {
     const fakeCtx = {
       tenant: { id: "tenant_999", slug: "pune-classes" },
       user: { id: "user_admin", name: "Admin User" },
-      membership: { roleKey: "admin" },
+      membership: { roleKey: "INSTITUTE_ADMIN", isOwner: true },
     } as any;
     vi.mocked(getTenantContext).mockResolvedValueOnce(fakeCtx);
     vi.mocked(isStaffMember).mockReturnValueOnce(true);
@@ -337,13 +353,14 @@ describe("Leads & Enquiries CSV Export Test Suite", () => {
     expect(buffer[2]).toBe(0xbf);
     const text = buffer.toString("utf8");
     expect(text).toContain("Aarav Sharma");
+    expect(db.membership.findFirst).toHaveBeenCalledTimes(1);
   });
 
   it("Route handler and server action enforce MAX_LEADS_EXPORT_LIMIT (5000 records) to prevent OOM", async () => {
     const fakeCtx = {
       tenant: { id: "tenant_999", slug: "pune-classes" },
       user: { id: "user_admin", name: "Admin User" },
-      membership: { roleKey: "admin" },
+      membership: { roleKey: "INSTITUTE_ADMIN", isOwner: true },
     } as any;
     vi.mocked(getTenantContext).mockResolvedValue(fakeCtx);
     vi.mocked(isStaffMember).mockReturnValue(true);
@@ -368,5 +385,60 @@ describe("Leads & Enquiries CSV Export Test Suite", () => {
       expect(actionResult.error).toContain("Export limit exceeded");
       expect(actionResult.error).toContain("6200");
     }
+  });
+
+  it("Branch-scoped staff export strictly filters leads to allowed branches", async () => {
+    const branchStaffCtx = {
+      tenant: { id: "tenant_999", slug: "pune-classes" },
+      user: { id: "user_frontdesk", name: "Branch Front Desk" },
+      membership: { roleKey: "FRONT_DESK", isOwner: false },
+    } as unknown as Awaited<ReturnType<typeof getTenantContext>>;
+    vi.mocked(getTenantContext).mockResolvedValue(branchStaffCtx);
+    vi.mocked(isStaffMember).mockReturnValue(true);
+    vi.mocked(hasTenantPermission).mockReturnValue(true);
+    vi.mocked(db.membership.findFirst).mockResolvedValue({
+      id: "mem_fd",
+      status: "ACTIVE",
+      branchId: "branch_north",
+    } as never);
+    vi.mocked(db.membershipBranch.findMany).mockResolvedValue([
+      {
+        branchId: "branch_north",
+        scopeMode: "EXACT_BRANCH",
+        branch: {
+          id: "branch_north",
+          name: "North Campus",
+          code: "NORTH",
+          branchType: "SUB_BRANCH",
+          collectorCode: null,
+          verificationStatus: "VERIFIED",
+          isActive: true,
+        },
+      },
+    ] as never);
+    vi.mocked(db.lead.findMany).mockResolvedValue([mockLead1 as never]);
+
+    const req = new Request("http://localhost:3000/app/leads/export");
+    const response = await leadsExportRoute(req);
+    expect(response.status).toBe(200);
+    expect(db.lead.count).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          tenantId: "tenant_999",
+          branchId: { in: ["branch_north"] },
+        }),
+      }),
+    );
+
+    const actionRes = await exportLeadsCsvAction();
+    expect(actionRes.ok).toBe(true);
+    expect(db.lead.count).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          tenantId: "tenant_999",
+          branchId: { in: ["branch_north"] },
+        }),
+      }),
+    );
   });
 });

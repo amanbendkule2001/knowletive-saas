@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { authorizeTenantWrite } from "@/lib/rbac";
+import { resolveUserBranchScope } from "@/lib/branch";
 import { buildStorageKey, putObject, removeObject, storageProviderName } from "@/lib/storage";
 import { writeAudit } from "@/lib/audit";
 import type { FileKind, Prisma } from "@prisma/client";
@@ -48,12 +49,19 @@ export async function uploadStudentDocumentAction(formData: FormData): Promise<v
     return;
   }
 
-  // Verify student exists in this tenant
+  // Verify student exists in this tenant and respects branch scope
   const student = await db.student.findFirst({
     where: { id: studentId, tenantId: ctx.tenant.id },
   });
   if (!student) {
     return;
+  }
+
+  const branchScope = await resolveUserBranchScope(ctx);
+  if (branchScope.isBranchScoped) {
+    if (!student.branchId || !branchScope.allowedBranchIds.includes(student.branchId)) {
+      redirect(`/app/students/${studentId}?denied_action=create`);
+    }
   }
 
   const filename = customName ? `${customName}-${file.name}` : file.name;
@@ -68,6 +76,7 @@ export async function uploadStudentDocumentAction(formData: FormData): Promise<v
       data: {
         tenantId: ctx.tenant.id,
         studentId: student.id,
+        branchId: student.branchId ?? null,
         kind,
         name: customName || file.name,
         mime: file.type,
@@ -105,9 +114,18 @@ export async function deleteStudentDocumentAction(formData: FormData) {
 
   const fileAsset = await db.fileAsset.findFirst({
     where: { id: fileId, tenantId: ctx.tenant.id },
+    include: { student: { select: { branchId: true } } },
   });
 
   if (!fileAsset) return;
+
+  const branchScope = await resolveUserBranchScope(ctx);
+  const effectiveBranchId = fileAsset.branchId ?? fileAsset.student?.branchId ?? null;
+  if (branchScope.isBranchScoped) {
+    if (!effectiveBranchId || !branchScope.allowedBranchIds.includes(effectiveBranchId)) {
+      redirect(studentId ? `/app/students/${studentId}?denied_action=delete` : "/app/students?denied_action=delete");
+    }
+  }
 
   try {
     await removeObject(fileAsset.storageKey);

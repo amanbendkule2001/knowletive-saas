@@ -504,8 +504,8 @@ export default async function FeesPage({
           sub={`Since ${date(startOfMonth(now))}`}
           icon={<Wallet className="size-4" />}
           tone="success"
-          href="/app/fees?tab=payments"
-          active={currentTab === "payments"}
+          href="/app/fees?tab=transactions"
+          active={currentTab === "transactions"}
         />
         <StatCard
           label="Outstanding Dues"

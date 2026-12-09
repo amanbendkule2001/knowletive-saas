@@ -2,6 +2,7 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { db } from "@/lib/db";
 import { requireTenantWrite } from "@/lib/rbac";
+import { resolveUserBranchScope } from "@/lib/branch";
 import { createStudentAction, getNextAdmissionNumber } from "@/actions/students";
 import { ActionForm } from "@/components/ui/action-form";
 import { Card, CardHeader, PageHeader } from "@/components/ui/primitives";
@@ -11,6 +12,7 @@ export const metadata = { title: "Add student" };
 
 export default async function NewStudentPage() {
   const ctx = await requireTenantWrite("tenant.students.write");
+  const branchScope = await resolveUserBranchScope(ctx);
   const [classes, branches, batches, suggestedAdmissionNo] = await Promise.all([
     db.classLevel.findMany({
       where: { tenantId: ctx.tenant.id },
@@ -18,7 +20,11 @@ export default async function NewStudentPage() {
       orderBy: { order: "asc" },
     }),
     db.branch.findMany({
-      where: { tenantId: ctx.tenant.id, isActive: true },
+      where: {
+        tenantId: ctx.tenant.id,
+        isActive: true,
+        ...(branchScope.isBranchScoped ? { id: { in: branchScope.allowedBranchIds } } : {}),
+      },
       select: { id: true, name: true, code: true, branchType: true },
       orderBy: [{ branchType: "asc" }, { name: "asc" }],
     }),

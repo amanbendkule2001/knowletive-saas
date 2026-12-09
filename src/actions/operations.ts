@@ -468,6 +468,8 @@ export async function waiveFeeInvoiceAction(formData: FormData) {
   const invoiceId = String(formData.get("invoiceId") ?? "");
   if (!invoiceId) return;
 
+  const branchScope = await resolveUserBranchScope(ctx);
+
   const result = await db.$transaction(async (tx) => {
     // 1. Acquire exclusive PostgreSQL row-level lock on FeeInvoice
     const rows = await tx.$queryRaw<{ id: string }[]>`
@@ -479,8 +481,14 @@ export async function waiveFeeInvoiceAction(formData: FormData) {
 
     const invoice = await tx.feeInvoice.findFirst({
       where: { id: invoiceId, tenantId: ctx.tenant.id },
+      include: { student: { select: { branchId: true } } },
     });
     if (!invoice || invoice.status === "PAID") return null;
+
+    const invoiceBranchId = invoice.branchId || invoice.student.branchId;
+    if (branchScope.isBranchScoped && (!invoiceBranchId || !branchScope.allowedBranchIds.includes(invoiceBranchId))) {
+      return "DENIED" as const;
+    }
 
     await tx.feeInvoice.update({ where: { id: invoiceId }, data: { status: "WAIVED" } });
 
@@ -493,6 +501,7 @@ export async function waiveFeeInvoiceAction(formData: FormData) {
     return invoice;
   });
 
+  if (result === "DENIED") redirect("/app/fees?denied_action=update");
   if (!result) return;
 
   await writeAudit({
@@ -791,6 +800,12 @@ export async function verifyFeePaymentLinkAction(formData: FormData) {
     },
   });
   if (!link || link.status === "PAID" || link.status === "CANCELED") return;
+
+  const branchScope = await resolveUserBranchScope(ctx);
+  const effectiveBranchId = link.branchId || link.feeInvoice.branchId || link.feeInvoice.student.branchId;
+  if (branchScope.isBranchScoped && (!effectiveBranchId || !branchScope.allowedBranchIds.includes(effectiveBranchId))) {
+    redirect("/app/fees?denied_action=update");
+  }
 
   const isExpired = link.status === "EXPIRED" || link.expiresAt < new Date();
   const isTimelySubmission = link.submittedAt != null && link.submittedAt <= link.expiresAt;

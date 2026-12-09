@@ -19,6 +19,7 @@ import {
 import { db } from "@/lib/db";
 import { requireTenantPermission } from "@/lib/rbac";
 import { hasTenantPermission, isStaffMember } from "@/lib/auth";
+import { resolveUserBranchScope } from "@/lib/branch";
 import { setStudentStatusAction } from "@/actions/students";
 import { uploadStudentDocumentAction, deleteStudentDocumentAction } from "@/actions/storage";
 import { ConfirmButton } from "@/components/ui/client-bits";
@@ -62,6 +63,13 @@ export default async function StudentDetailPage({
     },
   });
   if (!student) notFound();
+
+  const branchScope = await resolveUserBranchScope(ctx);
+  if (branchScope.isBranchScoped) {
+    if (!student.branchId || !branchScope.allowedBranchIds.includes(student.branchId)) {
+      notFound();
+    }
+  }
 
   const attendanceCounts = await db.attendance.groupBy({
     by: ["status"],

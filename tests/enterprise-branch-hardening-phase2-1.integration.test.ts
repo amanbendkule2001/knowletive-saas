@@ -834,7 +834,10 @@ describe("Knowletive Phase 2.1 — Branch Hierarchy, Routing & Attribution Harde
   describe("Section 7: Validate MembershipBranch Scope Semantics", () => {
     it("7.1: Attempting to assign TENANT_WIDE scope on a branch assignment is strictly rejected", async () => {
       mockAuthContext.current = {
-        tenant: tenantA,
+        tenant: {
+          ...tenantA,
+          subscription: { status: "ACTIVE", plan: { features: ["multi_campus"] } },
+        },
         user: userOwnerA,
         membership: memberOwnerA,
         permissions: new Set(["tenant.settings.manage"]),

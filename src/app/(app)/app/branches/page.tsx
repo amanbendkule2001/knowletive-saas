@@ -16,14 +16,17 @@ import {
 import { db } from "@/lib/db";
 import { requireTenantPermission } from "@/lib/rbac";
 import { hasTenantPermission } from "@/lib/auth";
+import { hasFeature } from "@/lib/entitlements";
 import {
   createBranchAction,
   activateBranchAction,
   archiveBranchAction,
 } from "@/actions/branches";
+import { FeatureLocked } from "@/components/ui/feature-gate";
 import { ActionForm } from "@/components/ui/action-form";
 import { Field, FormGrid, FormIntro } from "@/components/ui/form-field";
 import { BranchNameCodeFields } from "./branch-name-code-fields";
+import { BranchEditPanel, type BranchOptionItem } from "@/components/app/branches/branch-edit-panel";
 import {
   Badge,
   Card,
@@ -36,6 +39,16 @@ export const metadata = { title: "Branches & Campuses" };
 
 export default async function BranchesPage() {
   const ctx = await requireTenantPermission("tenant.settings.read");
+  const plan = ctx.tenant.subscription?.plan;
+  if (!hasFeature(plan, "multi_campus")) {
+    return (
+      <FeatureLocked
+        feature="multi_campus"
+        title="Campuses & Branches"
+        description="Manage multiple campuses, hierarchy trees, and per-branch staff access under one institute."
+      />
+    );
+  }
   const canManage = hasTenantPermission(ctx, "tenant.settings.manage");
 
   const branches = await db.branch.findMany({
@@ -49,6 +62,15 @@ export default async function BranchesPage() {
 
   const activeBranches = branches.filter((b) => b.isActive);
   const inactiveBranches = branches.filter((b) => !b.isActive);
+  const branchOptions: BranchOptionItem[] = branches.map((b) => ({
+    id: b.id,
+    name: b.name,
+    code: b.code,
+    branchType: b.branchType,
+    parentBranchId: b.parentBranchId,
+    collectorCode: b.collectorCode,
+    isActive: b.isActive,
+  }));
 
   return (
     <div className="space-y-6">
@@ -117,8 +139,9 @@ export default async function BranchesPage() {
                 {branches.map((b) => (
                   <div
                     key={b.id}
-                    className="py-4 flex flex-col md:flex-row md:items-center justify-between gap-4 text-xs"
+                    className="py-4 text-xs"
                   >
+                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                     <div className="space-y-1">
                       <div className="flex items-center gap-2">
                         <span className="font-bold text-foreground text-sm">{b.name}</span>
@@ -154,7 +177,7 @@ export default async function BranchesPage() {
                       )}
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
                       {canManage && (
                         <>
                           {b.isActive ? (
@@ -178,6 +201,23 @@ export default async function BranchesPage() {
                         </>
                       )}
                     </div>
+                    </div>
+                    {canManage && (
+                      <div className="mt-2">
+                        <BranchEditPanel
+                          branch={{
+                            id: b.id,
+                            name: b.name,
+                            code: b.code,
+                            branchType: b.branchType,
+                            parentBranchId: b.parentBranchId,
+                            collectorCode: b.collectorCode,
+                            isActive: b.isActive,
+                          }}
+                          allBranches={branchOptions}
+                        />
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>

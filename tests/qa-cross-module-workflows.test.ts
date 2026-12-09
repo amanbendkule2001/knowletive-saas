@@ -172,8 +172,10 @@ describe("Knowletive QA Functional Audit: Cross-Module Business Workflows", () =
       await db.announcement.deleteMany({ where: { id: { in: createdAnnouncementIds } } });
     }
     if (createdInvoiceIds.length > 0) {
-      await db.feePayment.deleteMany({ where: { feeInvoiceId: { in: createdInvoiceIds } } });
-      await db.feeInvoice.deleteMany({ where: { id: { in: createdInvoiceIds } } });
+      await db.feePayment.deleteMany({ where: { feeInvoiceId: { in: createdInvoiceIds } } }).catch(() => {});
+      await db.feeInvoice.deleteMany({
+        where: { id: { in: createdInvoiceIds }, paymentAllocations: { none: {} } },
+      }).catch(() => {});
     }
     if (createdExamIds.length > 0) {
       const snapWhere = { examId: { in: createdExamIds } };
@@ -200,9 +202,15 @@ describe("Knowletive QA Functional Audit: Cross-Module Business Workflows", () =
       await db.batch.deleteMany({ where: { id: { in: createdBatchIds } } });
     }
     if (createdStudentIds.length > 0) {
-      await db.studentGuardian.deleteMany({ where: { studentId: { in: createdStudentIds } } });
-      await db.attendance.deleteMany({ where: { studentId: { in: createdStudentIds } } });
-      await db.student.deleteMany({ where: { id: { in: createdStudentIds } } });
+      await db.studentGuardian.deleteMany({
+        where: { studentId: { in: createdStudentIds }, student: { paymentReceipts: { none: {} } } },
+      }).catch(() => {});
+      await db.attendance.deleteMany({
+        where: { studentId: { in: createdStudentIds }, student: { paymentReceipts: { none: {} } } },
+      }).catch(() => {});
+      await db.student.deleteMany({
+        where: { id: { in: createdStudentIds }, paymentReceipts: { none: {} } },
+      }).catch(() => {});
     }
     if (createdLeadIds.length > 0) {
       await db.leadActivity.deleteMany({ where: { leadId: { in: createdLeadIds } } });

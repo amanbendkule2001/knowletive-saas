@@ -11,6 +11,7 @@ import {
 import { db } from "@/lib/db";
 import { requireTenantPermission } from "@/lib/rbac";
 import { hasTenantPermission, hashPassword, isStaffMember } from "@/lib/auth";
+import { resolveUserBranchScope, buildBranchFilter } from "@/lib/branch";
 import {
   Avatar,
   Badge,
@@ -58,6 +59,8 @@ export default async function StudentsPage({
   const classId = sp.classId ?? "";
   const page = Math.max(1, Number(sp.page ?? "1") || 1);
   const tenantId = ctx.tenant.id;
+  const branchScope = await resolveUserBranchScope(ctx);
+  const branchFilter = branchScope.isBranchScoped ? buildBranchFilter(branchScope.allowedBranchIds) : {};
 
   // Auto-provision user accounts for existing students lacking a login
   try {
@@ -125,6 +128,7 @@ export default async function StudentsPage({
   const where: Prisma.StudentWhereInput = {
     tenantId,
     status,
+    ...branchFilter,
     ...(classId ? { section: { classId } } : {}),
     ...(q
       ? {
@@ -158,7 +162,7 @@ export default async function StudentsPage({
     }),
     db.student.groupBy({
       by: ["status"],
-      where: { tenantId },
+      where: { tenantId, ...branchFilter },
       _count: { _all: true },
     }),
   ]);

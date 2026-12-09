@@ -410,9 +410,16 @@ export async function setStudentStatusAction(formData: FormData) {
 
   const student = await db.student.findFirst({
     where: { id: studentId, tenantId: ctx.tenant.id },
-    select: { id: true, admissionNo: true },
+    select: { id: true, admissionNo: true, branchId: true },
   });
   if (!student) return;
+
+  const branchScope = await resolveUserBranchScope(ctx);
+  if (branchScope.isBranchScoped) {
+    if (!student.branchId || !branchScope.allowedBranchIds.includes(student.branchId)) {
+      redirect("/app/students?denied_action=update");
+    }
+  }
 
   await db.student.update({ where: { id: studentId }, data: { status } });
   await writeAudit({

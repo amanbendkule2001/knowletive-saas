@@ -249,7 +249,7 @@ export default async function AppOverview() {
             sub={`Since ${date(monthStart)}`}
             icon={<Wallet className="size-4" />}
             tone="success"
-            href="/app/fees?tab=payments"
+            href="/app/fees?tab=transactions"
           />
         )}
         {canReadFees && (

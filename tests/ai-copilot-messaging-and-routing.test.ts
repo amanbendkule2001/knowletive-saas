@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeAll } from "vitest";
-import { resolveChatIntents } from "@/app/api/copilot/chat/route";
+import { resolveChatIntents } from "@/lib/ai-copilot-intents";
 import {
   executeApprovedTool,
   forwardToCopilotEngine,

@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { getTenantContext, hasTenantPermission, isStaffMember } from "@/lib/auth";
 import { authorizeTenantWrite } from "@/lib/rbac";
-import { verifyBranchAccess } from "@/lib/branch";
+import { resolveUserBranchScope, verifyBranchAccess } from "@/lib/branch";
 import type { FormState } from "@/lib/validation";
 import {
   createStudentFeePlan,
@@ -112,6 +112,23 @@ export async function updateInstallmentScheduleAction(
     return { error: "Installment ID and reason for schedule change are required." };
   }
 
+  const existingInstallment = await db.studentFeeInstallment.findFirst({
+    where: { id: installmentId, tenantId: ctx.tenant.id },
+    include: { student: { select: { branchId: true } } },
+  });
+  if (!existingInstallment) {
+    return { error: "Installment not found." };
+  }
+  const branchScope = await resolveUserBranchScope(ctx);
+  const instBranchId = existingInstallment.branchId ?? existingInstallment.student.branchId;
+  const branchCheck = await verifyBranchAccess(ctx, instBranchId);
+  if (!branchCheck.ok) {
+    return { error: branchCheck.error };
+  }
+  if (branchScope.isBranchScoped && !instBranchId) {
+    return { error: "Access denied. Branch-scoped staff cannot update unassigned-branch installments." };
+  }
+
   const newDueDate = newDueDateStr ? new Date(newDueDateStr) : undefined;
   const newAmount = newAmountRupeesStr ? Math.round(parseFloat(newAmountRupeesStr) * 100) : undefined;
 
@@ -149,6 +166,23 @@ export async function cancelStudentFeeInstallmentAction(
 
   if (!installmentId || !reason) {
     return { error: "Installment ID and cancellation reason are required." };
+  }
+
+  const existingInstallment = await db.studentFeeInstallment.findFirst({
+    where: { id: installmentId, tenantId: ctx.tenant.id },
+    include: { student: { select: { branchId: true } } },
+  });
+  if (!existingInstallment) {
+    return { error: "Installment not found." };
+  }
+  const branchScope = await resolveUserBranchScope(ctx);
+  const instBranchId = existingInstallment.branchId ?? existingInstallment.student.branchId;
+  const branchCheck = await verifyBranchAccess(ctx, instBranchId);
+  if (!branchCheck.ok) {
+    return { error: branchCheck.error };
+  }
+  if (branchScope.isBranchScoped && !instBranchId) {
+    return { error: "Access denied. Branch-scoped staff cannot cancel unassigned-branch installments." };
   }
 
   try {

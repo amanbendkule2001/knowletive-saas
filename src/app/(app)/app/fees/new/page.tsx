@@ -3,6 +3,7 @@ import { ArrowLeft, Calendar, GraduationCap, Layers, ReceiptText, Sparkles, Wall
 import { db } from "@/lib/db";
 import { requireTenantWrite } from "@/lib/rbac";
 import { hasFeature } from "@/lib/entitlements";
+import { resolveUserBranchScope, buildBranchFilter } from "@/lib/branch";
 import { createFeeInvoiceAction } from "@/actions/operations";
 import { createStudentFeePlanAction } from "@/actions/installments";
 import { ActionForm } from "@/components/ui/action-form";
@@ -33,15 +34,17 @@ export default async function NewFeeInvoicePage({
 
   const sp = await searchParams;
   const isPlanMode = sp.mode === "plan";
+  const branchScope = await resolveUserBranchScope(ctx);
+  const branchFilter = branchScope.isBranchScoped ? buildBranchFilter(branchScope.allowedBranchIds) : {};
   const [students, openInvoices] = await Promise.all([
     db.student.findMany({
-      where: { tenantId: ctx.tenant.id, status: "ACTIVE" },
+      where: { tenantId: ctx.tenant.id, status: "ACTIVE", ...branchFilter },
       include: { section: { include: { class: true } } },
       orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
       take: 1000,
     }),
     db.feeInvoice.aggregate({
-      where: { tenantId: ctx.tenant.id, status: { in: ["PENDING", "PARTIAL", "OVERDUE"] } },
+      where: { tenantId: ctx.tenant.id, status: { in: ["PENDING", "PARTIAL", "OVERDUE"] }, ...branchFilter },
       _sum: { amount: true, paidAmount: true },
       _count: { _all: true },
     }),
