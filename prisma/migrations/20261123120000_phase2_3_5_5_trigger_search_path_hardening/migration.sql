@@ -150,7 +150,7 @@ BEGIN
     RETURN NEW;
   END IF;
 
-  IF NEW."creditTransferJournalId" IS NULL THEN
+  IF NEW."creditTransferId" IS NULL THEN
     RAISE EXCEPTION 'Cross-student allocation forbidden without credit transfer journal: receipt student % != invoice student %',
       v_receipt_student_id, v_invoice_student_id
       USING ERRCODE = 'P0001';
@@ -159,11 +159,11 @@ BEGIN
   SELECT *
   INTO v_transfer
   FROM public."CreditTransferJournal"
-  WHERE id = NEW."creditTransferJournalId";
+  WHERE id = NEW."creditTransferId";
 
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Integrity violation: CreditTransferJournal % not found for allocation %',
-      NEW."creditTransferJournalId", NEW.id
+      NEW."creditTransferId", NEW.id
       USING ERRCODE = 'P0001';
   END IF;
 
@@ -459,8 +459,62 @@ END;
 $function$;
 
 -- =============================================================================
--- PART 2: Search Path Hardening on Remaining 21 Trigger Functions
+-- PART 2: Ensure Branch Ledger/Payout Guards & Harden Remaining 21 Functions
 -- =============================================================================
+
+CREATE OR REPLACE FUNCTION public.fn_protect_branch_ledger_immutability()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path = pg_catalog, public, pg_temp
+AS $function$
+BEGIN
+  RAISE EXCEPTION 'BranchLedgerEntry records are immutable financial ledger entries and cannot be updated, deleted, or truncated (id: %, branchId: %, entryType: %)',
+    OLD.id, OLD."branchId", OLD."entryType"
+    USING ERRCODE = 'P0001';
+END;
+$function$;
+
+DROP TRIGGER IF EXISTS trg_branch_ledger_protect ON public."BranchLedgerEntry";
+CREATE TRIGGER trg_branch_ledger_protect
+BEFORE UPDATE OR DELETE ON public."BranchLedgerEntry"
+FOR EACH ROW
+EXECUTE FUNCTION public.fn_protect_branch_ledger_immutability();
+
+DROP TRIGGER IF EXISTS trg_branch_ledger_truncate ON public."BranchLedgerEntry";
+CREATE TRIGGER trg_branch_ledger_truncate
+BEFORE TRUNCATE ON public."BranchLedgerEntry"
+FOR EACH STATEMENT
+EXECUTE FUNCTION public.fn_protect_branch_ledger_immutability();
+
+CREATE OR REPLACE FUNCTION public.fn_enforce_branch_payout_lifecycle()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path = pg_catalog, public, pg_temp
+AS $function$
+BEGIN
+  IF NEW."tenantId" IS DISTINCT FROM OLD."tenantId" OR
+     NEW."branchId" IS DISTINCT FROM OLD."branchId" OR
+     NEW."payoutNumber" IS DISTINCT FROM OLD."payoutNumber" OR
+     NEW."amount" IS DISTINCT FROM OLD."amount" THEN
+    RAISE EXCEPTION 'Core payout immutable fields (tenantId, branchId, payoutNumber, amount) cannot be altered (id: %)', OLD.id
+      USING ERRCODE = 'P0002';
+  END IF;
+
+  IF OLD."status" IN ('PAID', 'REJECTED', 'FAILED') AND NEW."status" IS DISTINCT FROM OLD."status" THEN
+    RAISE EXCEPTION 'Branch payout in terminal status % cannot be transitioned to % (id: %)',
+      OLD."status", NEW."status", OLD.id
+      USING ERRCODE = 'P0003';
+  END IF;
+
+  RETURN NEW;
+END;
+$function$;
+
+DROP TRIGGER IF EXISTS trg_branch_payout_lifecycle ON public."BranchPayout";
+CREATE TRIGGER trg_branch_payout_lifecycle
+BEFORE UPDATE ON public."BranchPayout"
+FOR EACH ROW
+EXECUTE FUNCTION public.fn_enforce_branch_payout_lifecycle();
 
 ALTER FUNCTION public.fn_enforce_branch_payout_lifecycle() SET search_path = pg_catalog, public, pg_temp;
 ALTER FUNCTION public.fn_enforce_transfer_request_lifecycle() SET search_path = pg_catalog, public, pg_temp;
