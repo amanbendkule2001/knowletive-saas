@@ -243,6 +243,15 @@ model Tenant {
   membershipBranches         MembershipBranch[]
   branchReconciliations      BranchReconciliationAudit[]
   paymentCollectorRoutes     PaymentCollectorRoute[]
+  subscriptionChangeHistory  SubscriptionChangeHistory[]
+  subscriptionTopUps         SubscriptionTopUp[]
+  paymentTransactions        PaymentTransaction[]
+  paymentLedgerEntries       PaymentLedgerEntry[]
+  paymentSettings            InstitutePaymentSettings?
+  feeHeads                   FeeHead[]
+  feeStructures              FeeStructure[]
+  feeStructureItems          FeeStructureItem[]
+  lateFeeAccrualLogs         LateFeeAccrualLog[]
 
   @@index([status])
   @@index([createdAt])
@@ -309,6 +318,9 @@ model Branch {
   reconciledPreviousRecords BranchReconciliationAudit[] @relation("ReconciledPreviousBranch")
   reconciledNewRecords      BranchReconciliationAudit[] @relation("ReconciledNewBranch")
   collectorRoutes        PaymentCollectorRoute[]
+  paymentTransactions    PaymentTransaction[]
+  paymentLedgerEntries   PaymentLedgerEntry[]
+  feeStructures          FeeStructure[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -406,6 +418,8 @@ model Role {
   name        String
   description String?
   isSystem    Boolean   @default(false)
+  isLocked    Boolean   @default(false)
+  createdById String?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
@@ -492,32 +506,111 @@ model Plan {
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
-  subscriptions TenantSubscription[]
-  invoices      Invoice[]
+  subscriptions        TenantSubscription[]
+  pendingSubscriptions TenantSubscription[]        @relation("PendingPlanSubscriptions")
+  changeHistoryFrom    SubscriptionChangeHistory[] @relation("HistoryFromPlan")
+  changeHistoryTo      SubscriptionChangeHistory[] @relation("HistoryToPlan")
+  invoices             Invoice[]
 }
 
 model TenantSubscription {
-  id                 String             @id @default(cuid())
-  tenantId           String             @unique
-  planId             String
-  status             SubscriptionStatus @default(TRIALING)
-  billingCycle       BillingCycle       @default(MONTHLY)
-  currentPeriodStart DateTime           @default(now())
-  currentPeriodEnd   DateTime
-  trialEndsAt        DateTime?
-  cancelAtPeriodEnd  Boolean            @default(false)
-  seats              Int                @default(1)
-  provider           String             @default("manual")
-  providerRef        String?
-  createdAt          DateTime           @default(now())
-  updatedAt          DateTime           @updatedAt
+  id                  String             @id @default(cuid())
+  tenantId            String             @unique
+  planId              String
+  pendingPlanId       String?
+  status              SubscriptionStatus @default(TRIALING)
+  billingCycle        BillingCycle       @default(MONTHLY)
+  pendingBillingCycle BillingCycle?
+  currentPeriodStart  DateTime           @default(now())
+  currentPeriodEnd    DateTime
+  scheduledChangeDate DateTime?
+  trialEndsAt         DateTime?
+  trialStartDate      DateTime?
+  isTrial             Boolean            @default(false)
+  gracePeriodEnd      DateTime?
+  cancellationDate    DateTime?
+  cancelAtPeriodEnd   Boolean            @default(false)
+  seats               Int                @default(1)
+  provider            String             @default("manual")
+  providerRef         String?
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
 
-  tenant Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  plan   Plan    @relation(fields: [planId], references: [id])
-  invoices Invoice[]
+  tenant        Tenant                      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  plan          Plan                        @relation(fields: [planId], references: [id])
+  pendingPlan   Plan?                       @relation("PendingPlanSubscriptions", fields: [pendingPlanId], references: [id])
+  invoices      Invoice[]
+  changeHistory SubscriptionChangeHistory[]
+  topUps        SubscriptionTopUp[]
 
   @@index([status])
   @@index([planId])
+  @@index([pendingPlanId])
+  @@index([scheduledChangeDate])
+}
+
+enum TopUpType {
+  STUDENTS
+  STAFF
+  AI_CREDITS
+  NOTIFICATIONS
+}
+
+enum TopUpStatus {
+  ACTIVE
+  EXPIRED
+  CANCELLED
+}
+
+model SubscriptionChangeHistory {
+  id               String             @id @default(cuid())
+  tenantId         String
+  subscriptionId   String
+  fromPlanId       String?
+  toPlanId         String
+  fromBillingCycle BillingCycle?
+  toBillingCycle   BillingCycle       @default(MONTHLY)
+  changeType       String             // "UPGRADE", "DOWNGRADE", "CANCEL_SCHEDULED", "ACTIVATION", "RENEWAL"
+  scheduledFor     DateTime?
+  appliedAt        DateTime?
+  cancelledAt      DateTime?
+  status           String             @default("PENDING") // "PENDING", "APPLIED", "CANCELLED", "FAILED"
+  notes            String?
+  requestedById    String?
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+
+  tenant       Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  subscription TenantSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  fromPlan     Plan?              @relation("HistoryFromPlan", fields: [fromPlanId], references: [id])
+  toPlan       Plan               @relation("HistoryToPlan", fields: [toPlanId], references: [id])
+
+  @@index([tenantId])
+  @@index([subscriptionId])
+  @@index([status])
+}
+
+model SubscriptionTopUp {
+  id             String        @id @default(cuid())
+  tenantId       String
+  subscriptionId String
+  type           TopUpType
+  name           String
+  amount         Int
+  pricePaise     Int           @default(0)
+  status         TopUpStatus   @default(ACTIVE)
+  validFrom      DateTime      @default(now())
+  validUntil     DateTime?
+  idempotencyKey String?       @unique
+  invoiceId      String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  tenant       Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  subscription TenantSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, status])
+  @@index([subscriptionId, type])
 }
 
 model Invoice {
@@ -547,6 +640,7 @@ model Invoice {
   subscription TenantSubscription? @relation(fields: [subscriptionId], references: [id])
   plan         Plan?               @relation(fields: [planId], references: [id])
   payments     Payment[]
+  paymentTransactions PaymentTransaction[]
 
   @@index([tenantId, status])
   @@index([createdAt])
@@ -688,6 +782,9 @@ model AcademicYear {
   batches Batch[]
   syllabusTracks SyllabusTrack[]
   examinations   Examination[]
+  feeStructures  FeeStructure[]
+  studentFeePlans StudentFeePlan[]
+  feeInvoices    FeeInvoice[]
 
   @@unique([tenantId, name])
 }
@@ -703,6 +800,9 @@ model ClassLevel {
   subjects Subject[]
   syllabusTracks SyllabusTrack[]
   examinations   Examination[]
+  feeStructures  FeeStructure[]
+  studentFeePlans StudentFeePlan[]
+  feeInvoices    FeeInvoice[]
 
   @@unique([tenantId, name])
 }
@@ -795,6 +895,7 @@ model Student {
   targetAllocations     CreditTransferSourceAllocation[] @relation("TargetAllocationStudents")
   postingStudents       CreditTransferPosting[] @relation("PostingStudents")
   postingCounterparties CreditTransferPosting[] @relation("PostingCounterparties")
+  paymentTransactions   PaymentTransaction[]
   sourceConsents        GuardianConsent[]       @relation("ConsentSourceStudent")
   destConsents          GuardianConsent[]       @relation("ConsentDestStudent")
   feePlans              StudentFeePlan[]
@@ -880,36 +981,54 @@ enum FeeStatus {
 }
 
 model FeeInvoice {
-  id          String    @id @default(cuid())
-  tenantId    String
-  studentId   String
-  number      String
-  title       String
-  amount      Int
-  paidAmount  Int       @default(0)
-  currency    String    @default("INR")
-  status      FeeStatus @default(PENDING)
-  dueDate     DateTime
-  issuedAt    DateTime  @default(now())
-  paidAt      DateTime?
-  notes       String?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
-  branchId    String?
+  id               String    @id @default(cuid())
+  tenantId         String
+  studentId        String
+  number           String
+  title            String
+  amount           Int
+  paidAmount       Int       @default(0)
+  subtotalAmount   Int?
+  discountAmount   Int       @default(0)
+  taxAmount        Int       @default(0)
+  lateFeeAmount    Int       @default(0)
+  lateFeeAppliedAt DateTime?
+  adjustmentAmount Int       @default(0)
+  lineItems        Json?
+  currency         String    @default("INR")
+  status           FeeStatus @default(PENDING)
+  dueDate          DateTime
+  issuedAt         DateTime  @default(now())
+  paidAt           DateTime?
+  notes            String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  branchId         String?
+  feeStructureId   String?
+  academicYearId   String?
+  classId          String?
 
-  tenant   Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  student  Student      @relation(fields: [studentId], references: [id], onDelete: Cascade)
-  branch   Branch?      @relation(fields: [branchId], references: [id], onDelete: SetNull)
-  payments FeePayment[]
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  student      Student       @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  branch       Branch?       @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  feeStructure FeeStructure? @relation(fields: [feeStructureId], references: [id], onDelete: SetNull)
+  academicYear AcademicYear? @relation(fields: [academicYearId], references: [id], onDelete: SetNull)
+  class        ClassLevel?   @relation(fields: [classId], references: [id], onDelete: SetNull)
+  payments     FeePayment[]
   paymentLinks FeePaymentLink[]
   paymentAllocations PaymentAllocation[]
   installments StudentFeeInstallment[]
+  paymentTransactions PaymentTransaction[]
+  lateFeeAccrualLogs LateFeeAccrualLog[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, number])
   @@index([tenantId, status])
   @@index([tenantId, dueDate])
   @@index([tenantId, branchId])
+  @@index([tenantId, feeStructureId])
+  @@index([tenantId, academicYearId])
+  @@index([tenantId, classId])
 }
 
 model FeePayment {
@@ -947,6 +1066,7 @@ enum BranchLedgerEntryType {
 
 enum BranchLedgerChannel {
   ONLINE_JODO
+  ONLINE_RAZORPAY
   OFFLINE_RECORD
 }
 
@@ -2246,29 +2366,44 @@ model CopilotMessage {
 // ─────────────────────────────── Student Fee Installment Management ───────────────────────────────
 
 model StudentFeePlan {
-  id              String                  @id @default(cuid())
-  tenantId        String
-  branchId        String?
-  studentId       String
-  academicYearId  String?
-  title           String                  // e.g. "Annual Tuition Plan 2026-27"
-  totalAmount     Int                     // Gross fee in paise
-  discountAmount  Int                     @default(0) // Concession / scholarship in paise
-  payableAmount   Int                     // Net agreed payable in paise
-  scheduleType    String                  @default("CUSTOM") // MONTHLY, QUARTERLY, CUSTOM, MANUAL
-  status          String                  @default("ACTIVE") // ACTIVE, COMPLETED, CANCELLED
-  notes           String?
-  createdAt       DateTime                @default(now())
-  updatedAt       DateTime                @updatedAt
+  id                 String                  @id @default(cuid())
+  tenantId           String
+  branchId           String?
+  studentId          String
+  academicYearId     String?
+  classId            String?
+  feeStructureId     String?
+  title              String                  // e.g. "Annual Tuition Plan 2026-27"
+  totalAmount        Int                     // Gross fee in paise
+  discountAmount     Int                     @default(0) // Concession / scholarship in paise
+  discountType       String                  @default("FIXED") // FIXED, PERCENTAGE
+  scholarshipAmount  Int                     @default(0) // Approved scholarship in paise
+  approvedAdjustment Int                     @default(0) // Approved +/- adjustment in paise
+  adjustmentReason   String?
+  payableAmount      Int                     // Net agreed payable in paise
+  scheduleType       String                  @default("CUSTOM") // FULL, MONTHLY, QUARTERLY, CUSTOM, MANUAL
+  status             String                  @default("ACTIVE") // ACTIVE, COMPLETED, CANCELLED
+  assignedBranchType String?                 // MAIN, SUB_BRANCH snapshot at assignment
+  assignedAt         DateTime                @default(now())
+  createdById        String?
+  notes              String?
+  createdAt          DateTime                @default(now())
+  updatedAt          DateTime                @updatedAt
 
-  tenant          Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  branch          Branch?                 @relation(fields: [branchId], references: [id], onDelete: SetNull)
-  student         Student                 @relation(fields: [tenantId, studentId], references: [tenantId, id], onDelete: Cascade)
-  installments    StudentFeeInstallment[]
+  tenant             Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch             Branch?                 @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  student            Student                 @relation(fields: [tenantId, studentId], references: [tenantId, id], onDelete: Cascade)
+  academicYear       AcademicYear?           @relation(fields: [academicYearId], references: [id], onDelete: SetNull)
+  class              ClassLevel?             @relation(fields: [classId], references: [id], onDelete: SetNull)
+  feeStructure       FeeStructure?           @relation(fields: [feeStructureId], references: [id], onDelete: SetNull)
+  installments       StudentFeeInstallment[]
 
   @@unique([tenantId, id])
   @@index([tenantId, studentId])
   @@index([tenantId, branchId])
+  @@index([tenantId, feeStructureId])
+  @@index([tenantId, academicYearId])
+  @@index([tenantId, classId])
   @@index([tenantId, status])
 }
 
@@ -2478,4 +2613,252 @@ model DemoPaymentTransaction {
 
   @@index([tenantId, sessionId])
   @@index([demoInstallmentId])
+}
+
+// ─────────────────────────────── Fee Gateway & Platform Finance Models ───────────────────────────────
+
+enum PaymentRoutingMode {
+  STUDENT_TO_PLATFORM_RAZORPAY
+  STUDENT_TO_INSTITUTE_OWN
+  STUDENT_TO_JODO_PLATFORM
+}
+
+enum PaymentFlowType {
+  SAAS_SUBSCRIPTION
+  STUDENT_FEE
+}
+
+enum ReconciliationStatus {
+  UNRECONCILED
+  RECONCILED
+  DISCREPANCY
+  PENDING_REVIEW
+}
+
+enum PaymentTxStatus {
+  PENDING
+  AUTHORIZED
+  CAPTURED
+  SUCCESS
+  FAILED
+  REFUNDED
+  PARTIALLY_REFUNDED
+}
+
+model PaymentTransaction {
+  id                    String                @id @default(cuid())
+  tenantId              String
+  branchId              String?
+  studentId             String?
+  invoiceId             String?               // SaaS subscription Invoice ID
+  feeInvoiceId          String?               // Student FeeInvoice ID
+  flowType              PaymentFlowType       @default(STUDENT_FEE)
+  routingMode           PaymentRoutingMode    @default(STUDENT_TO_PLATFORM_RAZORPAY)
+  provider              String                // "RAZORPAY", "INSTITUTE_OWN", "JODO", "MANUAL"
+  providerOrderId       String?
+  providerPaymentId     String?
+  providerSignature     String?
+  amount                Int                   // Gross collected in paise
+  currency              String                @default("INR")
+  status                PaymentTxStatus       @default(PENDING)
+  paymentMethod         String?               // UPI, CARD, NETBANKING, WALLET, CASH, CHEQUE, BANK_TRANSFER
+  principalAmount       Int                   @default(0) // in paise
+  lateFee               Int                   @default(0) // in paise
+  bounceCharge          Int                   @default(0) // in paise
+  gatewayFee            Int                   @default(0) // MDR processing charge in paise
+  gatewayFeeGst         Int                   @default(0) // 18% GST on gateway charge in paise
+  platformFee           Int                   @default(0) // Coachgenie fee in paise
+  invoiceGst            Int                   @default(0) // Applicable GST on invoice in paise
+  netPayable            Int                   @default(0) // Amount payable to institute in paise
+  utr                   String?               // Bank settlement reference
+  reconciliationStatus  ReconciliationStatus  @default(UNRECONCILED)
+  payoutStatus          String                @default("UNPAID") // NOT_APPLICABLE, UNPAID, PENDING_PAYOUT, PAID, REFUNDED
+  payoutId              String?
+  receiptNumber         String?
+  receiptUrl            String?
+  failureCode           String?
+  failureReason         String?
+  capturedAt            DateTime?
+  settledAt             DateTime?
+  reconciledAt          DateTime?
+  metadata              Json?
+  createdAt             DateTime              @default(now())
+  updatedAt             DateTime              @updatedAt
+
+  tenant                Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch                Branch?               @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  student               Student?              @relation(fields: [studentId], references: [id], onDelete: SetNull)
+  invoice               Invoice?              @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  feeInvoice            FeeInvoice?           @relation(fields: [feeInvoiceId], references: [id], onDelete: SetNull)
+  ledgerEntries         PaymentLedgerEntry[]
+
+  @@index([tenantId, createdAt])
+  @@index([tenantId, flowType, status])
+  @@index([provider, providerPaymentId])
+  @@index([providerOrderId])
+  @@index([routingMode, status])
+  @@index([feeInvoiceId])
+  @@index([invoiceId])
+  @@index([studentId])
+}
+
+model InstitutePaymentSettings {
+  id                    String             @id @default(cuid())
+  tenantId              String             @unique
+  defaultRoutingMode    PaymentRoutingMode @default(STUDENT_TO_PLATFORM_RAZORPAY)
+  enabledPaymentMethods Json?              // ["UPI", "CARD", "NETBANKING", "BANK_TRANSFER"]
+  gatewayProvider       String             @default("RAZORPAY")
+  platformFeeType       String             @default("PERCENTAGE") // PERCENTAGE or FLAT
+  platformFeeRate       Float              @default(0.0) // e.g. 1.5% or flat amount in paise
+  lateFeeEnabled        Boolean            @default(false)
+  lateFeeEffectiveFrom  DateTime?
+  lateFeeType           String             @default("FIXED") // FIXED, PERCENTAGE, PER_DAY
+  lateFeeAmount         Int                @default(0) // in paise or basis points
+  lateFeeGraceDays      Int                @default(7)
+  maxLateFee            Int?               // in paise
+  bounceCharge          Int                @default(0) // in paise
+  isActive              Boolean            @default(true)
+  metadata              Json?
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+
+  tenant                Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+}
+
+// ─────────────────────────────── Institution Fee Structures & Late Fee Accruals ───────────────────────────────
+
+enum FeeStructureStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+model FeeHead {
+  id          String   @id @default(cuid())
+  tenantId    String
+  key         String
+  name        String
+  description String?
+  isSystem    Boolean  @default(false)
+  isActive    Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  tenant         Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  structureItems FeeStructureItem[]
+
+  @@unique([tenantId, key])
+  @@index([tenantId, isActive])
+}
+
+model FeeStructure {
+  id                    String             @id @default(cuid())
+  tenantId              String
+  academicYearId        String?
+  classId               String?
+  branchId              String?
+  studentGroup          String?            // e.g. "General", "Scholarship", "Day Scholar"
+  name                  String
+  code                  String
+  description           String?
+  status                FeeStructureStatus @default(DRAFT)
+  effectiveFrom         DateTime           @default(now())
+  effectiveTo           DateTime?
+  defaultDiscountType   String             @default("NONE") // NONE, FIXED, PERCENTAGE
+  defaultDiscountValue  Int                @default(0) // paise or bps (100 = 1%)
+  scholarshipName       String?
+  concessionNotes       String?
+  lateFeeApplicable     Boolean            @default(true)
+  lateFeeOverrideType   String?            // Optional override: FIXED, PERCENTAGE, PER_DAY
+  lateFeeOverrideAmount Int?               // in paise or bps
+  totalGrossAmount      Int                @default(0) // Sum of non-optional items + taxes in paise
+  version               Int                @default(1)
+  createdById           String?
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+
+  tenant          Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  academicYear    AcademicYear?      @relation(fields: [academicYearId], references: [id], onDelete: SetNull)
+  class           ClassLevel?        @relation(fields: [classId], references: [id], onDelete: SetNull)
+  branch          Branch?            @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  items           FeeStructureItem[]
+  studentFeePlans StudentFeePlan[]
+  feeInvoices     FeeInvoice[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code, version])
+  @@index([tenantId, status])
+  @@index([tenantId, academicYearId, classId])
+  @@index([tenantId, branchId])
+}
+
+model FeeStructureItem {
+  id             String   @id @default(cuid())
+  tenantId       String
+  feeStructureId String
+  feeHeadId      String
+  label          String
+  amount         Int      // in paise
+  frequency      String   @default("ONE_TIME") // ONE_TIME, MONTHLY, QUARTERLY, TERM, ANNUAL
+  isOptional     Boolean  @default(false)
+  isTaxable      Boolean  @default(false)
+  taxRateBps     Int      @default(0) // e.g. 1800 = 18.00%
+  sortOrder      Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  feeStructure FeeStructure @relation(fields: [feeStructureId], references: [id], onDelete: Cascade)
+  feeHead      FeeHead      @relation(fields: [feeHeadId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, feeStructureId])
+  @@index([feeHeadId])
+}
+
+model LateFeeAccrualLog {
+  id              String   @id @default(cuid())
+  tenantId        String
+  feeInvoiceId    String
+  installmentId   String?
+  accrualKey      String   // Deterministic idempotency key e.g. "<invoiceId>:<period>"
+  amountAdded     Int      // in paise
+  previousLateFee Int
+  newLateFee      Int
+  ruleSnapshot    Json
+  appliedById     String?
+  appliedAt       DateTime @default(now())
+
+  tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  feeInvoice FeeInvoice @relation(fields: [feeInvoiceId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, accrualKey])
+  @@index([tenantId, feeInvoiceId])
+  @@index([tenantId, appliedAt])
+}
+
+model PaymentLedgerEntry {
+  id            String              @id @default(cuid())
+  transactionId String?
+  tenantId      String
+  branchId      String?
+  direction     String              // "CREDIT", "DEBIT"
+  account       String              // "STUDENT_RECEIVABLE", "PLATFORM_CASH", "INSTITUTE_PAYABLE", "PLATFORM_FEE_REVENUE", "GATEWAY_FEE_EXPENSE", "PAYOUT_DISBURSEMENT", "REFUND_REVERSAL"
+  amount        Int                 // in paise (> 0)
+  currency      String              @default("INR")
+  referenceType String              // "PAYMENT", "PAYOUT", "REFUND", "ADJUSTMENT"
+  referenceId   String?
+  description   String
+  postedAt      DateTime            @default(now())
+  metadata      Json?
+
+  tenant        Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch        Branch?             @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  transaction   PaymentTransaction? @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, postedAt])
+  @@index([transactionId])
+  @@index([tenantId, account])
 }
